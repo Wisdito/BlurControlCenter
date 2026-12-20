@@ -18,6 +18,54 @@ jobs:
             mv project/BlurControlCenter/* project/
           fi
 
+      - name: Patch Ui.kt
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+
+          p = pathlib.Path("project/app/src/main/java/com/blurcc/controlcenter/Ui.kt")
+          text = p.read_text(encoding="utf-8")
+
+          # 1. Quitar ArgbEvaluator y asegurar imports necesarios
+          text = re.sub(r'^\s*import\s+android\.animation\.ArgbEvaluator\s*\n', '', text, flags=re.M)
+          for imp in ("import android.graphics.Color", "import kotlin.math.roundToInt"):
+              if imp not in text:
+                  text = re.sub(r'(^package\s+[^\n]+\n)', r'\1' + imp + '\n', text, count=1, flags=re.M)
+
+          # 2. Reemplazar la función lerpColor existente si la hay, o añadirla
+          new_fn = '''/** Interpolación lineal ARGB entre dos colores (fraction 0..1). */
+          fun lerpColor(fraction: Float, from: Int, to: Int): Int {
+              val f = fraction.coerceIn(0f, 1f)
+              fun mix(a: Int, b: Int) = (a + (b - a) * f).roundToInt()
+              return Color.argb(
+                  mix(Color.alpha(from), Color.alpha(to)),
+                  mix(Color.red(from), Color.red(to)),
+                  mix(Color.green(from), Color.green(to)),
+                  mix(Color.blue(from), Color.blue(to)),
+              )
+          }
+          '''
+          if re.search(r'fun\s+lerpColor\s*\(', text):
+              text = re.sub(
+                  r'fun\s+lerpColor\s*\([^)]*\)\s*:\s*Int\s*(?:\{[^}]*\}|=\s*[^\n]+)',
+                  new_fn.strip(),
+                  text,
+                  count=1,
+                  flags=re.S,
+              )
+          else:
+              text = text.rstrip() + "\n\n" + new_fn
+
+          # 3. Por si quedó alguna llamada directa a ArgbEvaluator.getInstance()
+          text = re.sub(r'ArgbEvaluator\.getInstance\(\)\.evaluate\(([^)]+)\)\s+as\s+Int', r'lerpColor(\1)', text)
+          text = text.replace('ArgbEvaluator.getInstance()', 'android.animation.ArgbEvaluator()')
+
+          p.write_text(text, encoding="utf-8")
+          print("---- Ui.kt (líneas 1-50 tras parche) ----")
+          for i, line in enumerate(text.splitlines()[:50], 1):
+              print(f"{i:3d}: {line}")
+          PY
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
